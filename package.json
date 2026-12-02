@@ -1,0 +1,14 @@
+{
+  "name": "chat-cifrata",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "local": "node test/local-server.mjs",
+    "vapid": "node scripts/vapid.mjs",
+    "icons": "node scripts/icons.mjs",
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy"
+  }
+}

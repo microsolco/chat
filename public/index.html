@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Chat cifrata</title>
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Chat">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main id="join" hidden>
+    <img src="/icons/icon-192.png" alt="" width="88" height="88">
+    <h1>Chat cifrata</h1>
+    <form id="join-form" novalidate>
+      <label for="nickname">Nickname</label>
+      <input id="nickname" maxlength="24" autocomplete="nickname" placeholder="Come ti chiami in chat">
+      <label for="code">Codice stanza</label>
+      <input id="code" maxlength="64" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Incolla il codice ricevuto">
+      <button type="button" id="generate" class="link">Genera un codice nuovo</button>
+      <p id="join-error" role="alert"></p>
+      <button type="submit" id="enter" class="primary">Entra</button>
+    </form>
+    <p class="hint">Chi ha lo stesso codice entra nella stessa chat e può leggerla. I messaggi sono cifrati sul dispositivo e non vengono archiviati.</p>
+    <p class="hint" id="install-hint" hidden>Installa l’app: su iPhone e iPad <b>Condividi → Aggiungi alla schermata Home</b>; su Mac con Safari <b>File → Aggiungi al Dock</b>.</p>
+  </main>
+
+  <section id="chat" hidden>
+    <header>
+      <div>
+        <button id="me" class="link" title="Cambia nickname"></button>
+        <span id="status" role="status"></span>
+      </div>
+      <nav>
+        <button id="notify" class="link" hidden>Attiva notifiche</button>
+        <button id="share" class="link">Codice</button>
+        <button id="leave" class="link danger">Esci</button>
+      </nav>
+    </header>
+    <p id="notice" role="alert" hidden></p>
+    <div class="scroll">
+      <p id="empty">Nessun messaggio. Quello che scrivi resta disponibile per 5 minuti a chi si collega.</p>
+      <ul id="messages" aria-live="polite"></ul>
+    </div>
+    <form id="composer">
+      <textarea id="text" rows="1" maxlength="2000" placeholder="Messaggio" aria-label="Messaggio"></textarea>
+      <button type="submit" id="send" class="primary" disabled>Invia</button>
+    </form>
+  </section>
+
+  <dialog id="rename">
+    <form method="dialog">
+      <label for="new-nickname">Nuovo nickname</label>
+      <input id="new-nickname" maxlength="24" autocomplete="nickname">
+      <div class="actions">
+        <button value="save" class="primary">Salva</button>
+        <button value="cancel" class="link">Annulla</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "chat-cifrata",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./public", "run_worker_first": ["/api/*"], "binding": "ASSETS" },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Chiave pubblica VAPID: generala con `npm run vapid` e incollala qui.
+  // La chiave privata NON va qui: `npx wrangler secret put VAPID_PRIVATE`.
+  "vars": { "VAPID_PUBLIC": "" }
+}
