@@ -1,32 +1,35 @@
-import { MIN_CODE, deriveRoom, generateCode, normalizeCode, open, randomId, seal, unb64u } from './crypto.js';
+import { MIN_CODE, deriveRoom, generateCode, normalizeCode, open, randomId, seal } from './crypto.js';
+import { openRelay } from './relay.js';
 
 const $ = (id) => document.getElementById(id);
 
 // Sul dispositivo restano solo preferenze: nickname, codice stanza, ID casuali.
 // I messaggi vivono esclusivamente in memoria.
 const store = {
-  get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
-  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
-  del: (k) => { try { localStorage.removeItem(k); } catch {} },
+  get: (k) => { try { return localStorage.getItem(`chat:${k}`) || ''; } catch { return ''; } },
+  set: (k, v) => { try { localStorage.setItem(`chat:${k}`, v); } catch {} },
+  del: (k) => { try { localStorage.removeItem(`chat:${k}`); } catch {} },
 };
 const persistentId = (k) => {
   const v = store.get(k) || randomId();
   store.set(k, v);
   return v;
 };
-const device = persistentId('device'); // noto al server, per le notifiche
 const sender = persistentId('sender'); // dentro il testo cifrato, per riconoscere i propri messaggi
 
 let nickname = store.get('nickname');
 let session = null; // { code, key, roomId }
-let ws = null;
+let relay = null;
+let online = false;
 let retry = 0;
 let timers = {};
 const seen = new Set();
+const peers = new Map(); // mittente -> ultimo segnale di presenza
+const FRESH_MS = 2 * 60 * 1000; // oltre, un messaggio è considerato ripresentato
 
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const notificationsSupported = 'serviceWorker' in navigator && 'Notification' in window;
 
 function show(screen) {
   $('join').hidden = screen !== 'join';
@@ -38,9 +41,10 @@ function notice(text) {
   $('notice').hidden = !text;
 }
 
-function status(text, online) {
+function status(text, connected) {
+  online = connected;
   $('status').textContent = text;
-  $('send').disabled = !online;
+  $('send').disabled = !connected;
 }
 
 function addMessage({ s, n, t, ts }) {
@@ -61,32 +65,52 @@ function addMessage({ s, n, t, ts }) {
   $('empty').hidden = true;
 }
 
-async function receive(msg, current) {
-  if (!seen.has(msg.mid)) {
-    let payload;
-    try { payload = await open(current, msg); } catch { return; }
-    if (current !== session || seen.has(msg.mid)) return;
-    if (typeof payload.t !== 'string' || typeof payload.n !== 'string') return;
-    seen.add(msg.mid);
-    addMessage({ s: String(payload.s), n: payload.n.slice(0, 24), t: payload.t, ts: Number(payload.ts) || Date.now() });
-  }
-  if (document.visibilityState === 'visible') transmit({ type: 'ack', mid: msg.mid });
+function showPresence() {
+  const now = Date.now();
+  for (const [id, last] of peers) if (now - last > 60000) peers.delete(id);
+  if (online) status(peers.size ? `${peers.size + 1} collegati` : 'Sei l’unico collegato', true);
 }
 
-const transmit = (obj) => {
-  if (ws?.readyState !== WebSocket.OPEN) return false;
-  ws.send(JSON.stringify(obj));
-  return true;
-};
+// Tutto ciò che passa dal relay è cifrato, presenza compresa.
+async function publish(payload, current = session, link = relay) {
+  if (!current || !link) return false;
+  const sealed = await seal(current, randomId(), { ...payload, s: sender, ts: Date.now() });
+  return link === relay && link.publish(JSON.stringify(sealed));
+}
+
+async function receive(raw, current) {
+  let msg, payload;
+  try {
+    msg = JSON.parse(raw);
+    if (seen.has(msg.mid)) return;
+    payload = await open(current, msg);
+  } catch {
+    return; // sul broker pubblico chiunque può inviare spazzatura
+  }
+  if (current !== session || seen.has(msg.mid)) return;
+  if (!(Math.abs(Date.now() - payload.ts) < FRESH_MS)) return;
+  seen.add(msg.mid);
+  const from = String(payload.s);
+
+  if (from !== sender) {
+    if (payload.k === 'bye') peers.delete(from);
+    else peers.set(from, Date.now());
+    if (payload.k === 'hi') publish({ k: 'here' });
+    showPresence();
+  }
+  if (payload.k !== 'msg' || typeof payload.t !== 'string' || typeof payload.n !== 'string') return;
+  const name = payload.n.slice(0, 24);
+  addMessage({ s: from, n: name, t: payload.t.slice(0, 2000), ts: payload.ts });
+  if (from !== sender && document.visibilityState !== 'visible') alertUser(name);
+}
 
 function disconnect() {
   clearTimeout(timers.retry);
-  clearInterval(timers.ping);
-  clearTimeout(timers.pong);
-  if (!ws) return;
-  ws.onopen = ws.onmessage = ws.onclose = null;
-  ws.close();
-  ws = null;
+  clearInterval(timers.presence);
+  relay?.close();
+  relay = null;
+  online = false;
+  peers.clear();
 }
 
 function connect() {
@@ -94,42 +118,31 @@ function connect() {
   const current = session;
   if (!current) return;
   status('Connessione…', false);
-  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws?room=${current.roomId}`);
-  ws = socket;
   let queue = Promise.resolve(); // decifra nell'ordine di arrivo
-
-  socket.onopen = () => {
-    transmit({ type: 'hello', device });
-    timers.ping = setInterval(() => {
-      socket.send('ping');
-      timers.pong = setTimeout(connect, 8000);
-    }, 25000);
-  };
-  socket.onmessage = ({ data }) => {
-    if (data === 'pong') return clearTimeout(timers.pong);
-    const m = JSON.parse(data);
-    if (m.type === 'welcome') {
+  const link = openRelay({
+    topic: `chat-cifrata/${current.roomId}`,
+    onReady() {
       retry = 0;
-      status('Connesso', true);
-      queue = queue.then(async () => {
-        for (const msg of m.backlog) await receive(msg, current);
-      });
-      syncPush();
-    } else if (m.type === 'msg') {
-      queue = queue.then(() => receive(m, current));
-    } else if (m.type === 'presence') {
-      status(m.online === 1 ? 'Sei l’unico collegato' : `${m.online} collegati`, true);
-    } else if (m.type === 'error' && m.reason === 'rate') {
-      notice('Stai scrivendo troppo velocemente: l’ultimo messaggio non è stato inviato.');
-      setTimeout(() => notice(''), 5000);
-    }
-  };
-  socket.onclose = () => {
-    clearInterval(timers.ping);
-    clearTimeout(timers.pong);
-    status('Non connesso, riprovo…', false);
-    timers.retry = setTimeout(connect, Math.min(15000, 1000 * 2 ** retry++));
-  };
+      online = true;
+      showPresence();
+      publish({ k: 'hi' });
+      timers.presence = setInterval(() => {
+        publish({ k: 'here' });
+        showPresence();
+      }, 25000);
+    },
+    onMessage(raw) {
+      queue = queue.then(() => receive(raw, current)).catch(() => {});
+    },
+    onClose() {
+      clearInterval(timers.presence);
+      peers.clear();
+      relay = null;
+      status('Non connesso, riprovo…', false);
+      timers.retry = setTimeout(connect, Math.min(15000, 1000 * 2 ** retry++));
+    },
+  });
+  relay = link;
 }
 
 async function enter(code) {
@@ -141,17 +154,12 @@ async function enter(code) {
   $('empty').hidden = false;
   $('me').textContent = nickname;
   show('chat');
-  updatePushUI();
+  updateNotifyUI();
   connect();
 }
 
 async function leave() {
-  transmit({ type: 'unsubscribe' });
-  try {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    const subscription = await registration?.pushManager?.getSubscription();
-    await subscription?.unsubscribe();
-  } catch {}
+  await publish({ k: 'bye' });
   disconnect();
   session = null;
   store.del('code');
@@ -162,40 +170,39 @@ async function leave() {
 }
 
 // ---- Notifiche ----
+// Senza un server proprio non esiste push: avvisiamo solo finché l'app è
+// aperta (anche in secondo piano, se il sistema non l'ha sospesa).
 
-function updatePushUI() {
-  const button = $('notify');
-  button.hidden = !pushSupported || Notification.permission !== 'default';
+function updateNotifyUI() {
+  $('notify').hidden = !notificationsSupported || Notification.permission !== 'default';
   if (isIOS && !standalone) {
-    button.hidden = true;
-    notice('Per ricevere le notifiche: Condividi → Aggiungi alla schermata Home, poi apri l’app da lì.');
-  } else if (pushSupported && Notification.permission === 'denied') {
+    $('notify').hidden = true;
+    notice('Per le notifiche installa l’app: Condividi → Aggiungi alla schermata Home.');
+  } else if (notificationsSupported && Notification.permission === 'denied') {
     notice('Notifiche bloccate: riattivale nelle impostazioni di sistema.');
   } else {
     notice('');
   }
 }
 
-async function syncPush() {
-  if (!pushSupported || Notification.permission !== 'granted' || !session) return;
+async function alertUser(name) {
+  navigator.setAppBadge?.().catch(() => {});
+  if (!notificationsSupported || Notification.permission !== 'granted') return;
   try {
-    const { vapidPublic } = await (await fetch('/api/config')).json();
-    if (!vapidPublic) return notice('Il server non ha le chiavi per le notifiche.');
     const registration = await navigator.serviceWorker.ready;
-    const subscription =
-      (await registration.pushManager.getSubscription()) ||
-      (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(vapidPublic) }));
-    transmit({ type: 'subscribe', endpoint: subscription.endpoint });
-  } catch {
-    notice('Non riesco ad attivare le notifiche su questo dispositivo.');
-  }
+    await registration.showNotification('Chat cifrata', {
+      body: `${name} ha scritto nella chat`,
+      icon: 'icons/icon-192.png',
+      tag: 'chat',
+      renotify: true,
+    });
+  } catch {}
 }
 
 $('notify').addEventListener('click', async () => {
   // Apple concede il permesso solo in risposta a un tocco.
   await Notification.requestPermission();
-  updatePushUI();
-  syncPush();
+  updateNotifyUI();
 });
 
 // ---- Interfaccia ----
@@ -220,9 +227,8 @@ $('composer').addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = $('text');
   const text = input.value.trim();
-  if (!text || !session || ws?.readyState !== WebSocket.OPEN) return;
-  const sealed = await seal(session, randomId(), { s: sender, n: nickname, t: text, ts: Date.now() });
-  if (transmit({ type: 'msg', ...sealed })) input.value = '';
+  if (!text || !session || !online) return;
+  if (await publish({ k: 'msg', n: nickname, t: text })) input.value = '';
   input.focus();
 });
 
@@ -253,7 +259,7 @@ $('share').addEventListener('click', async () => {
     else {
       await navigator.clipboard.writeText(session.code);
       notice('Codice copiato. Invialo solo a chi deve entrare.');
-      setTimeout(updatePushUI, 4000);
+      setTimeout(updateNotifyUI, 4000);
     }
   } catch {}
 });
@@ -266,11 +272,16 @@ function onVisible() {
   if (document.visibilityState !== 'visible') return;
   navigator.clearAppBadge?.().catch(() => {});
   navigator.serviceWorker?.ready.then((r) => r.getNotifications()).then((l) => l.forEach((n) => n.close())).catch(() => {});
-  // iOS congela i socket in background: meglio ricollegarsi sempre.
-  if (session) connect();
+  // iOS congela i socket in background: verifichiamo che sia ancora vivo.
+  // Non si ricollega se non serve: i messaggi persi non tornano.
+  if (!session) return;
+  if (relay && online) relay.check();
+  else connect();
 }
 document.addEventListener('visibilitychange', onVisible);
 addEventListener('online', () => session && connect());
+addEventListener('pagehide', () => publish({ k: 'bye' }));
+addEventListener('pageshow', (e) => e.persisted && session && connect());
 
 // La tastiera di iOS non ridimensiona la pagina: seguiamo la parte visibile.
 const fit = () => document.documentElement.style.setProperty('--height', `${visualViewport.height}px`);
@@ -279,7 +290,7 @@ if (window.visualViewport) {
   fit();
 }
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 if (!standalone) $('install-hint').hidden = false;
 

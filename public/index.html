@@ -2,6 +2,8 @@
 <html lang="it">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' wss://test.mosquitto.org:8081; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Chat cifrata</title>
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -9,15 +11,15 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Chat">
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="apple-touch-icon" href="/icons/icon-180.png">
-  <link rel="icon" href="/icons/icon-192.png">
-  <link rel="stylesheet" href="/app.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
 </head>
 <body>
   <main id="join" hidden>
-    <img src="/icons/icon-192.png" alt="" width="88" height="88">
+    <img src="icons/icon-192.png" alt="" width="88" height="88">
     <h1>Chat cifrata</h1>
     <form id="join-form" novalidate>
       <label for="nickname">Nickname</label>
@@ -28,7 +30,7 @@
       <p id="join-error" role="alert"></p>
       <button type="submit" id="enter" class="primary">Entra</button>
     </form>
-    <p class="hint">Chi ha lo stesso codice entra nella stessa chat e può leggerla. I messaggi sono cifrati sul dispositivo e non vengono archiviati.</p>
+    <p class="hint">Chi ha lo stesso codice entra nella stessa chat e può leggerla. I messaggi sono cifrati sul dispositivo, passano da un servizio pubblico di inoltro e non vengono archiviati dall’app. Le notifiche arrivano solo mentre l’app è aperta.</p>
     <p class="hint" id="install-hint" hidden>Installa l’app: su iPhone e iPad <b>Condividi → Aggiungi alla schermata Home</b>; su Mac con Safari <b>File → Aggiungi al Dock</b>.</p>
   </main>
 
@@ -46,7 +48,7 @@
     </header>
     <p id="notice" role="alert" hidden></p>
     <div class="scroll">
-      <p id="empty">Nessun messaggio. Quello che scrivi resta disponibile per 5 minuti a chi si collega.</p>
+      <p id="empty">Nessun messaggio. Riceve quello che scrivi solo chi è collegato in questo momento.</p>
       <ul id="messages" aria-live="polite"></ul>
     </div>
     <form id="composer">
